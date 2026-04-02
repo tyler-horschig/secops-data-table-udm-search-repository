@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:400,600,700" rel="stylesheet">
+  <title>Execute UDM Query - Results Table</title>
+  <style>
+    :root {
+      --widget-bg: rgb(33, 44, 68);
+      --widget-font-family: 'Source Sans Pro', sans-serif;
+      --widget-text-color: rgb(255, 255, 255);
+      --widget-row-highlight-bg: rgb(47 61 91);
+      --table-color-even-row: rgb(26 32 50);
+      --initial-width: 180px; 
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: var(--widget-font-family); color: var(--widget-text-color); background-color: var(--widget-bg); overflow: hidden; }
+
+    .header { display: flex; align-items: center; justify-content: space-between; padding: 10px; }
+    .counter { display: flex; align-items: center; gap: 8px; margin: 0 auto; }
+    .counter-number { font-size: 20px; font-weight: 600; }
+    .counter-title { font-size: 16px; text-transform: uppercase; color: #a0a5b1; }
+
+    .table-wrapper { padding: 10px; }
+    .table-events { display: flex; align-items: center; gap: 12px; justify-content: flex-end; margin-bottom: 12px; }
+    
+    .input { border: 1px solid #6275A3; border-radius: 4px; padding: 4px 8px; background-color: transparent; color: white; font-size: 14px; }
+    select.input option { background-color: var(--widget-bg); color: white; }
+
+    .dropdown-container { position: relative; margin-right: auto; }
+    .dropdown-button { width: 24px; height: 24px; cursor: pointer; color: #8997b4; }
+    .dropdown { 
+        position: absolute; top: 100%; left: 0; background-color: var(--widget-bg); 
+        min-width: 280px; padding: 12px; z-index: 99; border-radius: 4px;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.5); display: none; flex-direction: column;
+    }
+    .dropdown.show { display: flex; }
+    .dropdown-header { border-bottom: 1px solid #424755; padding-bottom: 8px; margin-bottom: 8px; }
+    .dropdown-list { max-height: 300px; overflow-y: auto; }
+    .dropdown-list-label { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 13px; }
+
+    .table-container { overflow: auto; max-height: calc(100vh - 130px); border: 1px solid #3a3f4b; width: 100%; position: relative; }
+    table { width: max-content; min-width: 100%; border-collapse: collapse; table-layout: auto; }
+    th { background-color: var(--widget-row-highlight-bg); padding: 10px; text-align: left; font-size: 11px; position: sticky; top: 0; z-index: 10; border-right: 1px solid #3a3f4b; position: relative; color: #8997b4; width: var(--initial-width); overflow: hidden; }
+    td { padding: 8px 10px; border-bottom: 1px solid #3a3f4b; font-size: 13px; border-right: 1px solid #3a3f4b; white-space: nowrap; }
+    tr:nth-child(even) { background-color: var(--table-color-even-row); }
+    .text-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .table-resizable-line { position: absolute; inset: 0 0 0 auto; width: 6px; cursor: col-resize; user-select: none; background-color: transparent; z-index: 3; }
+    .table-resizable-line:hover { background-color: #3780E1; }
+    .source-cell { font-weight: 600; color: #8AB4F8; }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <div class="counter">
+    <span class="counter-number" id="counterNumber">0</span>
+    <span class="counter-title" id="counterTitle">Events found</span>
+  </div>
+</div>
+
+<div class="table-wrapper">
+  <div class="table-events">
+    <div class="dropdown-container">
+        <svg class="dropdown-button" id="columnsIcon" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M4 6v12.444h16V6H4zm4.738 10.667h-2.96v-8.89h2.96v8.89zm4.746 0h-2.96v-8.89h2.96v8.89zm4.738 0h-2.96v-8.89h2.96v8.89z"></path>
+        </svg>
+        <div id="dropdown" class="dropdown">
+            <div class="dropdown-header">
+                <input class="input" type="text" id="dropdownSearch" placeholder="Filter columns..." style="width: 100%; margin-bottom: 8px;">
+                <label class="dropdown-list-label" style="font-weight: 600;">
+                    <input type="checkbox" id="selectAllColumns" checked> Select All
+                </label>
+            </div>
+            <div class="dropdown-list" id="dropdownList"></div>
+        </div>
+    </div>
+    <label style="font-size: 14px;">Search Select: <select class="input" id="sourceSelector"></select></label>
+    <label style="font-size: 14px; cursor: pointer;"><input type="checkbox" id="predefinedFieldsCheckbox"> Important UDM</label>
+    <input class="input" type="text" id="searchInput" placeholder="Search (regex)"/>
+  </div>
+
+  <div class="table-container">
+    <table class="table" id="mainTable">
+      <thead id="tableHeader"></thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  // 1. Configuration & Global State
+  const rawDataDict = [Run Searches From Data Table.ReturnValue];
+  const specifiedKeys = [
+    "metadata.event_timestamp", "metadata.event_type", "principal.ip", "security_result.action"
+  ];
+
+  let allKeys = [];
+  let allValues = [];
+  let selectedColumnKeys = new Set();
+
+  // 2. Initialization
+  function init() {
+    const sourceSelector = document.getElementById('sourceSelector');
+    if (!sourceSelector) return;
+
+    const allOpt = document.createElement('option');
+    allOpt.value = "ALL_RESULTS"; 
+    allOpt.text = "All Results";
+    sourceSelector.appendChild(allOpt);
+
+    Object.keys(rawDataDict).forEach(key => {
+        const opt = document.createElement('option'); 
+        opt.value = key; 
+        opt.text = key;
+        sourceSelector.appendChild(opt);
+    });
+
+    updateDataset("ALL_RESULTS");
+    setupEventListeners();
+  }
+
+  // 3. Data Processing
+  function updateDataset(key) {
+    let combinedData = [];
+    if (key === "ALL_RESULTS") {
+        Object.keys(rawDataDict).forEach(source => {
+            combinedData = combinedData.concat(rawDataDict[source].map(i => ({...i, "Search Description": source})));
+        });
+    } else {
+        combinedData = (rawDataDict[key] || []).map(i => ({...i, "Search Description": key}));
+    }
+
+    // Flatten and clean keys
+    allKeys = Array.from(new Set(combinedData.flatMap(item => Object.keys(flattenObject(item)))));
+    allKeys = ["Search Description", ...allKeys.filter(k => k !== "Search Description")];
+    
+    allValues = combinedData.map(item => {
+        const flat = flattenObject(item);
+        return allKeys.reduce((acc, k) => { acc[k] = flat[k] ?? ""; return acc; }, {});
+    });
+
+    selectedColumnKeys = new Set(allKeys);
+    generateDropdown();
+    generateTable();
+  }
+
+  // 4. The Core Table Logic
+  function generateTable() {
+    const searchQuery = document.getElementById('searchInput').value.trim().toLowerCase();
+    const isUdmActive = document.getElementById('predefinedFieldsCheckbox').checked;
+    let activeCols;
+
+    if (isUdmActive) {
+        const cleanWhitelist = specifiedKeys.map(k => k.replace(/[\W_]/g, "").toLowerCase());
+        activeCols = allKeys.filter(k => {
+            const cleanKey = k.replace(/^udm\./i, "").replace(/[\W_]/g, "").toLowerCase();
+            return cleanWhitelist.includes(cleanKey);
+        });
+    } else {
+        activeCols = allKeys.filter(k => selectedColumnKeys.has(k));
+    }
+
+    const tableHeader = document.getElementById('tableHeader');
+    tableHeader.innerHTML = "";
+    const trHead = document.createElement("tr");
+    activeCols.forEach(k => {
+        const th = document.createElement("th");
+        th.textContent = k;
+        const resizer = document.createElement("div");
+        resizer.classList.add("table-resizable-line");
+        th.appendChild(resizer);
+        trHead.appendChild(th);
+        setResizable(resizer);
+    });
+    tableHeader.appendChild(trHead);
+
+    const tableBody = document.getElementById('tableBody');
+    tableBody.innerHTML = "";
+    let matchCount = 0;
+
+    allValues.forEach(row => {
+        const rowData = activeCols.map(k => ({ key: k, value: row[k] }));
+        if (!searchQuery || rowData.some(d => String(d.value).toLowerCase().includes(searchQuery))) {
+            matchCount++;
+            const tr = document.createElement("tr");
+            rowData.forEach(d => {
+                const td = document.createElement("td");
+                td.className = "text-ellipsis";
+                if (d.key === "Search Description") td.classList.add("source-cell");
+                td.textContent = (d.value === "" || d.value === undefined) ? "N/A" : d.value;
+                tr.appendChild(td);
+            });
+            tableBody.appendChild(tr);
+        }
+    });
+
+    if (matchCount === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.setAttribute("colspan", activeCols.length || 1);
+        td.style.textAlign = "center";
+        td.style.padding = "40px";
+        td.textContent = "No data available for selected columns.";
+        tr.appendChild(td);
+        tableBody.appendChild(tr);
+    }
+    document.getElementById('counterNumber').innerText = matchCount;
+  }
+
+  // 5. Dropdown & Select All Logic
+  function generateDropdown() {
+    const dropdownList = document.getElementById('dropdownList');
+    const selectAllCb = document.getElementById('selectAllColumns');
+    if (!dropdownList || !selectAllCb) return;
+
+    dropdownList.innerHTML = "";
+    selectAllCb.checked = (selectedColumnKeys.size === allKeys.length && allKeys.length > 0);
+
+    allKeys.forEach(key => {
+        const label = document.createElement('label');
+        label.className = "dropdown-list-label";
+        const cb = document.createElement('input');
+        cb.type = "checkbox"; 
+        cb.checked = selectedColumnKeys.has(key);
+        cb.onchange = () => { 
+            cb.checked ? selectedColumnKeys.add(key) : selectedColumnKeys.delete(key);
+            document.getElementById('predefinedFieldsCheckbox').checked = false;
+            generateDropdown();
+            generateTable(); 
+        };
+        label.append(cb, " " + key);
+        dropdownList.appendChild(label);
+    });
+  }
+
+  // 6. Event Listeners & Helpers
+  function setupEventListeners() {
+    document.getElementById('selectAllColumns').onchange = (e) => {
+        if (e.target.checked) {
+            allKeys.forEach(k => selectedColumnKeys.add(k));
+        } else {
+            selectedColumnKeys.clear();
+        }
+        document.getElementById('predefinedFieldsCheckbox').checked = false;
+        generateDropdown();
+        generateTable();
+    };
+
+    document.getElementById('columnsIcon').onclick = (e) => { 
+        document.getElementById('dropdown').classList.toggle('show'); 
+        e.stopPropagation(); 
+    };
+    
+    document.onclick = (e) => { 
+        if (!document.getElementById('dropdown').contains(e.target)) 
+            document.getElementById('dropdown').classList.remove('show'); 
+    };
+
+    document.getElementById('sourceSelector').onchange = (e) => updateDataset(e.target.value);
+    document.getElementById('predefinedFieldsCheckbox').onchange = () => generateTable();
+    document.getElementById('searchInput').oninput = generateTable;
+    
+    document.getElementById('dropdownSearch').oninput = (e) => {
+        const term = e.target.value.toLowerCase();
+        document.querySelectorAll('.dropdown-list-label').forEach(lbl => {
+            lbl.style.display = lbl.textContent.toLowerCase().includes(term) ? "flex" : "none";
+        });
+    };
+  }
+
+  /**
+   * UPDATED: Added logic to detect and extract the new JSON values format 
+   * while maintaining existing nested object support.
+   */
+  function flattenObject(obj, prefix = "") {
+    return Object.keys(obj).reduce((acc, k) => {
+      const pre = prefix ? `${prefix}.` : "";
+      let val = obj[k];
+
+      // New Functionality: Detect { "values": [ { "typeVal": "..." } ] } structure
+      if (val && typeof val === "object" && Array.isArray(val.values) && val.values.length > 0) {
+        // Extract the value from the first item in the array (stringVal, int64Val, etc.)
+        const firstEntry = val.values[0];
+        val = Object.values(firstEntry)[0];
+      }
+
+      // Existing Functionality: Handle standard nesting
+      if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+        Object.assign(acc, flattenObject(val, `${pre}${k}`));
+      } else {
+        acc[`${pre}${k}`] = val;
+      }
+      return acc;
+    }, {});
+  }
+
+  function setResizable(resizer) {
+    let startX, startWidth;
+    resizer.addEventListener('mousedown', function(e) {
+      startX = e.clientX; startWidth = resizer.parentElement.offsetWidth;
+      document.body.style.cursor = 'col-resize';
+      const doDrag = (ev) => {
+        const newWidth = startWidth + (ev.clientX - startX);
+        resizer.parentElement.style.width = newWidth + 'px';
+      };
+      const stopDrag = () => {
+        document.body.style.cursor = '';
+        document.removeEventListener('mousemove', doDrag);
+        document.removeEventListener('mouseup', stopDrag);
+      };
+      document.addEventListener('mousemove', doDrag);
+      document.addEventListener('mouseup', stopDrag);
+    });
+  }
+
+  window.onload = init;
+</script>
+</body>
+</html>
